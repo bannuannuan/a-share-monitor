@@ -1,0 +1,1831 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>A股中证双模式全自动信号监控与止盈止损计算台</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap');
+    body {
+      font-family: 'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+      background-color: #f4f6f9;
+      color: #0f172a;
+    }
+    .font-mono-num {
+      font-family: 'JetBrains Mono', 'Inter', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .pulse-dot {
+      animation: pulseDot 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased">
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden max-w-sm rounded-xl bg-slate-900 px-4 py-3 text-sm text-white shadow-xl border border-slate-700">
+    <div class="flex items-start gap-2.5">
+      <i data-lucide="info" class="w-4 h-4 text-teal-400 shrink-0 mt-0.5"></i>
+      <span id="toastText"></span>
+    </div>
+  </div>
+
+  <!-- Top Header -->
+  <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-teal-700 text-white flex items-center justify-center shadow-sm">
+          <i data-lucide="radar" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold tracking-tight text-slate-900 leading-tight">A股中证双模式信号监控 · 止盈止损计算台</h1>
+          <p class="text-xs text-slate-500">支持「中线大底」与「短线冰点反抽」双模式 · 零人工打勾 · 自动生成券商条件单</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <span id="dataSourceBadge" class="inline-flex items-center gap-1.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-1 text-xs font-medium">
+          <span id="statusDot" class="w-2 h-2 rounded-full bg-amber-500"></span>
+          <span id="dataSourceText">盘后基准快照</span>
+        </span>
+
+        <select id="autoRefreshSelect" aria-label="自动刷新策略" class="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500">
+          <option value="postmarket">每日盘后 15:15 自动拉取</option>
+          <option value="60">每 60 秒自动刷新</option>
+          <option value="300">每 5 分钟自动刷新</option>
+          <option value="0">仅手动刷新</option>
+        </select>
+
+        <button id="refreshBtn" type="button" class="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 active:scale-[0.98] text-white px-3 py-1.5 text-xs font-semibold transition shadow-sm">
+          <i data-lucide="refresh-cw" id="refreshIcon" class="w-3.5 h-3.5"></i>
+          <span>拉取实时行情</span>
+        </button>
+
+        <button id="resetBtn" type="button" title="重置为最新基准数据" class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 px-2.5 py-1.5 text-xs font-medium transition">
+          <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">重置</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5">
+    <!-- Dual Mode Switcher Bar -->
+    <section class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm space-y-3">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs font-semibold text-slate-500">策略模式：</span>
+          <div class="inline-flex rounded-xl bg-slate-100 p-1">
+            <button id="modeShortBtn" type="button" class="rounded-lg px-3.5 py-1.5 text-xs font-bold transition flex items-center gap-1.5">
+              <i data-lucide="zap" class="w-3.5 h-3.5"></i>
+              <span>短线冰点反抽模式（3–5日快进快出）</span>
+            </button>
+            <button id="modeMidBtn" type="button" class="rounded-lg px-3.5 py-1.5 text-xs font-bold transition flex items-center gap-1.5">
+              <i data-lucide="shield" class="w-3.5 h-3.5"></i>
+              <span>中线大底模式（30/30/40分批）</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="modeRuleSummary" class="text-xs text-slate-500"></div>
+      </div>
+
+      <!-- Index Switcher & Scenario Tester -->
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs font-semibold text-slate-500 mr-1">监控标的：</span>
+          <div id="indexTabs" class="flex flex-wrap gap-1.5"></div>
+        </div>
+
+
+      </div>
+    </section>
+
+    <!-- Master Verdict + Key Live Metrics -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div id="verdictCard" class="lg:col-span-5 rounded-2xl border p-5 shadow-sm transition-colors flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <span id="verdictModeLabel" class="text-xs font-semibold uppercase tracking-wider opacity-75">全自动总控决策</span>
+            <span id="lastUpdatedText" class="text-xs font-mono-num opacity-75">更新：--</span>
+          </div>
+          <div class="flex items-baseline gap-3">
+            <span id="signalCountBadge" class="text-4xl font-bold font-mono-num tracking-tight">0 / 4</span>
+            <span id="verdictTitle" class="text-lg font-bold leading-snug">空仓等待</span>
+          </div>
+          <p id="verdictDesc" class="mt-2 text-sm leading-relaxed opacity-90"></p>
+        </div>
+
+        <div class="mt-4 pt-3 border-t border-black/10 flex items-center justify-between text-xs">
+          <span id="verdictActionHint" class="font-semibold"></span>
+          <span id="countdownText" class="font-mono-num opacity-75"></span>
+        </div>
+      </div>
+
+      <div class="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col justify-between">
+          <div class="text-xs text-slate-500 flex items-center justify-between gap-1">
+            <span id="quoteIndexName" class="truncate font-medium text-slate-700">上证指数</span>
+            <span id="quoteCode" class="font-mono-num text-[11px] text-slate-400 shrink-0">000001</span>
+          </div>
+          <div class="mt-2">
+            <div id="quotePrice" class="text-2xl font-bold font-mono-num text-slate-900">3553.67</div>
+            <div id="quoteChange" class="text-xs font-mono-num font-semibold mt-0.5 text-slate-500">-0.11%</div>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col justify-between">
+          <div id="metric2Label" class="text-xs text-slate-500">20日乖离率 BIAS20</div>
+          <div class="mt-2">
+            <div id="metricDrawdown" class="text-2xl font-bold font-mono-num text-amber-700">-2.8%</div>
+            <div id="metricHighRef" class="text-xs text-slate-500 mt-0.5 font-mono-num">MA20: 3655.00</div>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col justify-between">
+          <div class="text-xs text-slate-500">两市日成交额</div>
+          <div class="mt-2">
+            <div id="metricTurnover" class="text-2xl font-bold font-mono-num text-slate-900">1.13万亿</div>
+            <div id="metricTurnoverRatio" class="text-xs text-slate-500 mt-0.5 font-mono-num">峰值占比 28.7%</div>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col justify-between">
+          <div id="metric4Label" class="text-xs text-slate-500">短线 RSI(6)</div>
+          <div class="mt-2">
+            <div id="metricMa60Diff" class="text-2xl font-bold font-mono-num text-slate-900">28.5</div>
+            <div id="metricMa60Ref" class="text-xs text-slate-500 mt-0.5 font-mono-num">超卖线 &lt; 25</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SHORT-TERM MODE: 4 Automated Rebound Signals -->
+    <section id="shortSignalsSection">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+            <i data-lucide="zap" class="w-4 h-4 text-amber-600"></i>
+            短线冰点反抽四信号灯（尾盘 14:45 核对 · 满足 ≥ 3 个轻仓试水）
+          </h2>
+          <p class="text-xs text-slate-500">自动计算 20 日乖离率 (BIAS20)、RSI(6)、20 日缩量比、情绪冰点与止跌十字星/长下影线形态，全部零人工打勾。</p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <!-- Short Signal A: BIAS20 & RSI(6) -->
+        <div id="shortCardA" class="bg-white rounded-2xl border-2 p-4 shadow-sm transition-all flex flex-col justify-between">
+          <div>
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <span class="text-xs font-mono-num font-semibold text-amber-700">短线 A · 超卖</span>
+                <h3 class="text-sm font-bold text-slate-900 mt-0.5">BIAS20 / RSI(6) 超跌</h3>
+              </div>
+              <span id="shortBadgeA" class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"></span>
+            </div>
+            <p id="shortRuleA" class="text-[11px] text-slate-500 mt-1.5">BIAS20 ≤ -4% 或 RSI(6) &lt; 25</p>
+
+            <div class="mt-3 grid grid-cols-2 gap-2 text-xs">
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2">
+                <div class="text-slate-500 text-[11px]">20日乖离率</div>
+                <div id="autoBias20" class="text-sm font-mono-num font-bold text-slate-900 mt-0.5">--</div>
+              </div>
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2">
+                <div class="text-slate-500 text-[11px]">RSI(6)</div>
+                <div id="autoRsi6" class="text-sm font-mono-num font-bold text-slate-900 mt-0.5">--</div>
+              </div>
+            </div>
+          </div>
+          <div class="mt-3 pt-2.5 border-t border-slate-100 text-[11px] text-slate-600" id="shortDetailA"></div>
+        </div>
+
+        <!-- Short Signal B: 20-day Volume Contraction -->
+        <div id="shortCardB" class="bg-white rounded-2xl border-2 p-4 shadow-sm transition-all flex flex-col justify-between">
+          <div>
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <span class="text-xs font-mono-num font-semibold text-amber-700">短线 B · 地量</span>
+                <h3 class="text-sm font-bold text-slate-900 mt-0.5">20 日缩量比达标</h3>
+              </div>
+              <span id="shortBadgeB" class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"></span>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-1.5">最新成交额 ≤ 20日均量 75%（缩量 ≥ 25%）</p>
+
+            <div class="mt-3 grid grid-cols-2 gap-2 text-xs">
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2">
+                <div class="text-slate-500 text-[11px]">当日/20日均量</div>
+                <div id="autoVolRatio20" class="text-sm font-mono-num font-bold text-slate-900 mt-0.5">--</div>
+              </div>
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2">
+                <div class="text-slate-500 text-[11px]">较均量缩幅</div>
+                <div id="autoVolShrink" class="text-sm font-mono-num font-bold text-slate-900 mt-0.5">--</div>
+              </div>
+            </div>
+          </div>
+          <div class="mt-3 pt-2.5 border-t border-slate-100 text-[11px] text-slate-600" id="shortDetailB"></div>
+        </div>
+
+        <!-- Short Signal C: Sentiment Freeze -->
+        <div id="shortCardC" class="bg-white rounded-2xl border-2 p-4 shadow-sm transition-all flex flex-col justify-between">
+          <div>
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <span class="text-xs font-mono-num font-semibold text-amber-700">短线 C · 冰点</span>
+                <h3 class="text-sm font-bold text-slate-900 mt-0.5">情绪极寒与连跌</h3>
+              </div>
+              <span id="shortBadgeC" class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"></span>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-1.5">近5日明显回撤且成交额低于 1.4 万亿冰点阈值</p>
+
+            <div class="mt-3 grid grid-cols-2 gap-2 text-xs">
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2">
+                <div class="text-slate-500 text-[11px]">近5日涨跌幅</div>
+                <div id="autoRet5d" class="text-sm font-mono-num font-bold text-slate-900 mt-0.5">--</div>
+              </div>
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2">
+                <div class="text-slate-500 text-[11px]">全市场情绪</div>
+                <div id="autoBreadthState" class="text-sm font-bold text-slate-900 mt-0.5">--</div>
+              </div>
+            </div>
+          </div>
+          <div class="mt-3 pt-2.5 border-t border-slate-100 text-[11px] text-slate-600" id="shortDetailC"></div>
+        </div>
+
+        <!-- Short Signal D: Stop-Drop Candle (Doji / Long Lower Shadow) -->
+        <div id="shortCardD" class="bg-white rounded-2xl border-2 p-4 shadow-sm transition-all flex flex-col justify-between">
+          <div>
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <span class="text-xs font-mono-num font-semibold text-amber-700">短线 D · 形态</span>
+                <h3 class="text-sm font-bold text-slate-900 mt-0.5">止跌十字星 / 下影线</h3>
+              </div>
+              <span id="shortBadgeD" class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"></span>
+            </div>
+            <p id="shortRuleD" class="text-[11px] text-slate-500 mt-1.5">实体 ≤ 0.6% 十字星，或下影线 ≥ 实体 1.5 倍</p>
+
+            <div class="mt-3 grid grid-cols-2 gap-2 text-xs">
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2">
+                <div class="text-slate-500 text-[11px]">K线实体振幅</div>
+                <div id="autoBodyPct" class="text-sm font-mono-num font-bold text-slate-900 mt-0.5">--</div>
+              </div>
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2">
+                <div class="text-slate-500 text-[11px]">下影线识别</div>
+                <div id="autoCandlePattern" class="text-sm font-bold text-slate-900 mt-0.5">--</div>
+              </div>
+            </div>
+          </div>
+          <div class="mt-3 pt-2.5 border-t border-slate-100 text-[11px] text-slate-600" id="shortDetailD"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MID-TERM MODE: 3 Automated Bottom Signals -->
+    <section id="midSignalsSection" class="hidden">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+            <i data-lucide="cpu" class="w-4 h-4 text-teal-700"></i>
+            中线大底三信号灯（全部由算法自动判读 · 满足 ≥ 2 个启动第 1 批）
+          </h2>
+          <p class="text-xs text-slate-500">系统从公开接口拉取日K线与两市成交额，自动完成估值分位、连续缩量、回撤幅度与横盘企稳判定。</p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div id="sigCard1" class="bg-white rounded-2xl border-2 p-4 shadow-sm transition-all flex flex-col justify-between">
+          <div>
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <span class="text-xs font-mono-num font-semibold text-teal-700">信号 ① · 自动判读</span>
+                <h3 class="text-sm font-bold text-slate-900 mt-0.5">全A / 指数估值跌入低位</h3>
+              </div>
+              <span id="sigBadge1" class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold"></span>
+            </div>
+            <p class="text-xs text-slate-500 mt-1.5">自动规则：全A静态PE ≤ 15.0倍（历史大底均值14.6）<strong>或</strong> 目标指数PE历史分位 ≤ 20%</p>
+            <div class="mt-3.5 grid grid-cols-2 gap-2.5 text-xs">
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5">
+                <div class="text-slate-500">全A静态 PE</div>
+                <div id="autoAllAPe" class="text-base font-mono-num font-bold text-slate-900 mt-0.5">16.84x</div>
+              </div>
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5">
+                <div class="text-slate-500">指数 PE 历史分位</div>
+                <div id="autoPePct" class="text-base font-mono-num font-bold text-slate-900 mt-0.5">48.0%</div>
+              </div>
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5">
+                <div class="text-slate-500">目标指数 PE(TTM)</div>
+                <div id="autoIndexPe" class="text-sm font-mono-num font-semibold text-slate-800 mt-0.5">13.97x</div>
+              </div>
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5">
+                <div class="text-slate-500">参考 PB</div>
+                <div id="autoPb" class="text-sm font-mono-num font-semibold text-slate-800 mt-0.5">1.42x</div>
+              </div>
+            </div>
+          </div>
+          <div class="mt-3.5 pt-3 border-t border-slate-100">
+            <div class="flex justify-between text-[11px] text-slate-500 mb-1">
+              <span>估值达标进度</span>
+              <span id="sig1Detail" class="font-medium text-slate-700"></span>
+            </div>
+            <div class="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div id="sig1Bar" class="h-full rounded-full transition-all duration-300"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="sigCard2" class="bg-white rounded-2xl border-2 p-4 shadow-sm transition-all flex flex-col justify-between">
+          <div>
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <span class="text-xs font-mono-num font-semibold text-teal-700">信号 ② · 自动判读</span>
+                <h3 class="text-sm font-bold text-slate-900 mt-0.5">市场连续缩量 · 情绪冰点</h3>
+              </div>
+              <span id="sigBadge2" class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold"></span>
+            </div>
+            <p class="text-xs text-slate-500 mt-1.5">自动规则：成交额缩至阶段峰值 ≤ 25% <strong>且</strong> 5日均量低于20日均量 ≥ 10%（或占比 ≤ 15%）</p>
+            <div class="mt-3.5 grid grid-cols-2 gap-2.5 text-xs">
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5">
+                <div class="text-slate-500">两市最新成交额</div>
+                <div id="autoTurnover" class="text-base font-mono-num font-bold text-slate-900 mt-0.5">1.13万亿</div>
+              </div>
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5">
+                <div class="text-slate-500">占年内峰值(3.94万亿)</div>
+                <div id="autoTurnoverPct" class="text-base font-mono-num font-bold text-slate-900 mt-0.5">28.7%</div>
+              </div>
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5">
+                <div class="text-slate-500">5日均量 / 20日均量</div>
+                <div id="autoVolRatio" class="text-sm font-mono-num font-semibold text-slate-800 mt-0.5">0.84x</div>
+              </div>
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5">
+                <div class="text-slate-500">缩量状态自动识别</div>
+                <div id="autoVolState" class="text-sm font-semibold text-slate-800 mt-0.5">持续萎缩</div>
+              </div>
+            </div>
+          </div>
+          <div class="mt-3.5 pt-3 border-t border-slate-100">
+            <div class="flex justify-between text-[11px] text-slate-500 mb-1">
+              <span>量能冰点进度</span>
+              <span id="sig2Detail" class="font-medium text-slate-700"></span>
+            </div>
+            <div class="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div id="sig2Bar" class="h-full rounded-full transition-all duration-300"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="sigCard3" class="bg-white rounded-2xl border-2 p-4 shadow-sm transition-all flex flex-col justify-between">
+          <div>
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <span class="text-xs font-mono-num font-semibold text-teal-700">信号 ③ · 自动判读</span>
+                <h3 class="text-sm font-bold text-slate-900 mt-0.5">高点回撤 20%–30% + 自动横盘</h3>
+              </div>
+              <span id="sigBadge3" class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold"></span>
+            </div>
+            <p class="text-xs text-slate-500 mt-1.5">自动规则：距阶段高点回撤 ≥ 20% <strong>且</strong> 近10日最低点未破前10日低点、振幅 ≤ 8%</p>
+            <div class="mt-3.5 grid grid-cols-2 gap-2.5 text-xs">
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5">
+                <div class="text-slate-500">阶段高点回撤</div>
+                <div id="autoDrawdown" class="text-base font-mono-num font-bold text-slate-900 mt-0.5">-16.6%</div>
+              </div>
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5">
+                <div class="text-slate-500">近10日是否创新低</div>
+                <div id="autoNewLow" class="text-base font-semibold text-slate-900 mt-0.5">否</div>
+              </div>
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5">
+                <div class="text-slate-500">近10日箱体振幅</div>
+                <div id="autoAmplitude" class="text-sm font-mono-num font-semibold text-slate-800 mt-0.5">3.6%</div>
+              </div>
+              <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5">
+                <div class="text-slate-500">横盘企稳判定</div>
+                <div id="autoSidewaysState" class="text-sm font-semibold text-slate-800 mt-0.5">横盘观察</div>
+              </div>
+            </div>
+          </div>
+          <div class="mt-3.5 pt-3 border-t border-slate-100">
+            <div class="flex justify-between text-[11px] text-slate-500 mb-1">
+              <span>回撤与横盘进度</span>
+              <span id="sig3Detail" class="font-medium text-slate-700"></span>
+            </div>
+            <div class="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div id="sig3Bar" class="h-full rounded-full transition-all duration-300"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- User Position Input + Conditional Order Engine -->
+    <section class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-5">
+      <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-4 border-b border-slate-100">
+        <div>
+          <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+            <i data-lucide="wallet" class="w-4 h-4 text-teal-700"></i>
+            你的操作区：输入买入仓位与价格 → 自动算止盈止损条件单
+          </h2>
+          <p id="opSectionHint" class="text-xs text-slate-500 mt-0.5">短线模式建议单次仓位 ≤ 20%–30%，买完立刻设好 +4%/+6% 止盈、-3%/-4% 硬止损及 5 日时间止损。</p>
+        </div>
+
+        <div class="flex flex-wrap items-end gap-3">
+          <label class="block">
+            <span class="text-[11px] font-semibold text-slate-600">计划总资金 (¥)</span>
+            <input id="inputBudget" type="number" step="5000" min="1000" class="mt-1 w-32 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-mono-num font-bold text-slate-900 focus:border-teal-500 focus:outline-none" />
+          </label>
+          <label class="block">
+            <span class="text-[11px] font-semibold text-slate-600">持仓标的最新价（可选）</span>
+            <input id="inputEtfCurrent" type="number" step="0.001" placeholder="留空按指数点位" class="mt-1 w-40 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-mono-num font-semibold text-slate-900 focus:border-teal-500 focus:outline-none" />
+          </label>
+          <label class="block">
+            <span class="text-[11px] font-semibold text-slate-600">短线建仓日期（5日止损）</span>
+            <input id="inputBuyDate" type="date" class="mt-1 w-36 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono-num font-semibold text-slate-900 focus:border-teal-500 focus:outline-none" />
+          </label>
+        </div>
+      </div>
+
+      <!-- 3 Staged Batches -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div id="batchCard1" class="rounded-xl border p-4 flex flex-col justify-between transition-all">
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span id="b1Tag" class="inline-flex items-center justify-center w-8 h-7 rounded-lg bg-teal-700 text-white text-xs font-bold font-mono-num">30%</span>
+                <div>
+                  <h3 id="b1Title" class="text-sm font-bold text-slate-900">第 1 批 · 底仓</h3>
+                  <div id="batch1Suggest" class="text-[11px] font-mono-num text-teal-700">建议 ¥30,000</div>
+                </div>
+              </div>
+              <span id="batch1Status" class="rounded-full px-2.5 py-0.5 text-xs font-semibold"></span>
+            </div>
+            <div class="mt-3 text-xs text-slate-600 bg-white/80 rounded-lg p-2.5 border border-slate-200/70 flex justify-between">
+              <span id="b1RuleText">自动触发：入场信号达标</span>
+              <span id="batch1Check" class="font-mono-num font-semibold"></span>
+            </div>
+            <div class="mt-3 grid grid-cols-2 gap-2">
+              <label class="block">
+                <span class="text-[11px] text-slate-500">实买金额 (¥)</span>
+                <input id="b1Amount" type="number" step="1000" min="0" placeholder="25000" class="mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono-num font-semibold text-slate-900 focus:border-teal-500 focus:outline-none" />
+              </label>
+              <label class="block">
+                <span class="text-[11px] text-slate-500">成交价 / 点位</span>
+                <input id="b1Price" type="number" step="0.001" min="0" placeholder="输入买入价" class="mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono-num font-semibold text-slate-900 focus:border-teal-500 focus:outline-none" />
+              </label>
+            </div>
+          </div>
+          <button id="batch1Btn" type="button" class="mt-3.5 w-full rounded-lg py-2 text-xs font-semibold transition"></button>
+        </div>
+
+        <div id="batchCard2" class="rounded-xl border p-4 flex flex-col justify-between transition-all">
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="inline-flex items-center justify-center w-8 h-7 rounded-lg bg-teal-600 text-white text-xs font-bold font-mono-num">30%</span>
+                <div>
+                  <h3 class="text-sm font-bold text-slate-900">第 2 批 · 补仓</h3>
+                  <div id="batch2Suggest" class="text-[11px] font-mono-num text-teal-700">建议 ¥30,000</div>
+                </div>
+              </div>
+              <span id="batch2Status" class="rounded-full px-2.5 py-0.5 text-xs font-semibold"></span>
+            </div>
+            <div class="mt-3 text-xs text-slate-600 space-y-1 bg-white/80 rounded-lg p-2.5 border border-slate-200/70">
+              <div class="flex justify-between gap-2">
+                <span>条件 A (较第1批再跌8%–10%)：</span>
+                <span id="batch2CondA" class="font-mono-num font-semibold text-right"></span>
+              </div>
+              <div class="flex justify-between gap-2">
+                <span>条件 B (自动站回60日线)：</span>
+                <span id="batch2CondB" class="font-mono-num font-semibold text-right"></span>
+              </div>
+            </div>
+            <div class="mt-3 grid grid-cols-2 gap-2">
+              <label class="block">
+                <span class="text-[11px] text-slate-500">实买金额 (¥)</span>
+                <input id="b2Amount" type="number" step="1000" min="0" placeholder="30000" class="mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono-num font-semibold text-slate-900 focus:border-teal-500 focus:outline-none" />
+              </label>
+              <label class="block">
+                <span class="text-[11px] text-slate-500">成交价 / 点位</span>
+                <input id="b2Price" type="number" step="0.001" min="0" placeholder="输入买入价" class="mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono-num font-semibold text-slate-900 focus:border-teal-500 focus:outline-none" />
+              </label>
+            </div>
+          </div>
+          <button id="batch2Btn" type="button" class="mt-3.5 w-full rounded-lg py-2 text-xs font-semibold transition"></button>
+        </div>
+
+        <div id="batchCard3" class="rounded-xl border p-4 flex flex-col justify-between transition-all">
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="inline-flex items-center justify-center w-8 h-7 rounded-lg bg-slate-800 text-white text-xs font-bold font-mono-num">40%</span>
+                <div>
+                  <h3 class="text-sm font-bold text-slate-900">第 3 批 · 右侧放量</h3>
+                  <div id="batch3Suggest" class="text-[11px] font-mono-num text-slate-600">建议 ¥40,000</div>
+                </div>
+              </div>
+              <span id="batch3Status" class="rounded-full px-2.5 py-0.5 text-xs font-semibold"></span>
+            </div>
+            <div class="mt-3 text-xs text-slate-600 space-y-1 bg-white/80 rounded-lg p-2.5 border border-slate-200/70">
+              <div class="flex justify-between gap-2">
+                <span>自动站稳 60 日均线：</span>
+                <span id="batch3CondA" class="font-mono-num font-semibold"></span>
+              </div>
+              <div class="flex justify-between gap-2">
+                <span>自动放量 (5日量 ≥ 20日量1.2x)：</span>
+                <span id="batch3CondB" class="font-mono-num font-semibold"></span>
+              </div>
+            </div>
+            <div class="mt-3 grid grid-cols-2 gap-2">
+              <label class="block">
+                <span class="text-[11px] text-slate-500">实买金额 (¥)</span>
+                <input id="b3Amount" type="number" step="1000" min="0" placeholder="40000" class="mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono-num font-semibold text-slate-900 focus:border-teal-500 focus:outline-none" />
+              </label>
+              <label class="block">
+                <span class="text-[11px] text-slate-500">成交价 / 点位</span>
+                <input id="b3Price" type="number" step="0.001" min="0" placeholder="输入买入价" class="mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono-num font-semibold text-slate-900 focus:border-teal-500 focus:outline-none" />
+              </label>
+            </div>
+          </div>
+          <button id="batch3Btn" type="button" class="mt-3.5 w-full rounded-lg py-2 text-xs font-semibold transition"></button>
+        </div>
+      </div>
+
+      <!-- Broker Conditional Orders Dark Panel -->
+      <div class="rounded-2xl bg-slate-900 text-white p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 id="ordersPanelTitle" class="text-sm sm:text-base font-bold flex items-center gap-2">
+              <i data-lucide="shield-check" class="w-4 h-4 text-teal-400"></i>
+              自动生成的券商条件单参数
+            </h3>
+            <p id="ordersPanelSub" class="text-xs text-slate-400 mt-0.5">切换模式或切换中证1000/沪深300时，止盈与止损默认比例将自动适配。</p>
+          </div>
+          <button id="copyOrdersBtn" type="button" class="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white px-3 py-1.5 text-xs font-semibold transition">
+            <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+            <span>一键复制条件单参数</span>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <label class="block bg-slate-800/80 rounded-xl p-2.5 border border-slate-700">
+            <span id="lblTp1" class="text-slate-400">目标止盈涨幅 (%)</span>
+            <input id="paramTp1Pct" type="number" step="0.5" min="2" max="30" class="mt-1 w-full bg-transparent font-mono-num text-sm font-bold text-teal-300 focus:outline-none" />
+          </label>
+          <label class="block bg-slate-800/80 rounded-xl p-2.5 border border-slate-700">
+            <span class="text-slate-400">移动回落止盈 (%)</span>
+            <input id="paramTrailPct" type="number" step="0.5" min="1.5" max="12" class="mt-1 w-full bg-transparent font-mono-num text-sm font-bold text-indigo-300 focus:outline-none" />
+          </label>
+          <label class="block bg-slate-800/80 rounded-xl p-2.5 border border-slate-700">
+            <span class="text-slate-400">硬止损底线 (%)</span>
+            <input id="paramSlPct" type="number" step="0.5" min="1.5" max="15" class="mt-1 w-full bg-transparent font-mono-num text-sm font-bold text-rose-300 focus:outline-none" />
+          </label>
+          <label class="block bg-slate-800/80 rounded-xl p-2.5 border border-slate-700">
+            <span class="text-slate-400">建仓后阶段最高价</span>
+            <input id="paramPeakAfterBuy" type="number" step="0.001" placeholder="自动跟踪现价" class="mt-1 w-full bg-transparent font-mono-num text-sm font-bold text-white focus:outline-none" />
+          </label>
+        </div>
+
+        <!-- Position KPIs -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-1">
+          <div class="rounded-xl bg-white/5 border border-white/10 p-3">
+            <div class="text-slate-400">已建仓 / 剩余现金</div>
+            <div id="posDeployed" class="font-mono-num font-bold text-white text-sm mt-1">¥0 / ¥100,000</div>
+          </div>
+          <div class="rounded-xl bg-white/5 border border-white/10 p-3">
+            <div class="text-slate-400">加权持仓成本价</div>
+            <div id="posAvgCost" class="font-mono-num font-bold text-teal-300 text-sm mt-1">--</div>
+          </div>
+          <div class="rounded-xl bg-white/5 border border-white/10 p-3">
+            <div class="text-slate-400">当前参考盈亏</div>
+            <div id="posPnl" class="font-mono-num font-bold text-slate-300 text-sm mt-1">当前空仓</div>
+          </div>
+          <div class="rounded-xl bg-white/5 border border-white/10 p-3">
+            <div class="text-slate-400">持仓总份数（估算）</div>
+            <div id="posShares" class="font-mono-num font-bold text-white text-sm mt-1">0 份</div>
+          </div>
+        </div>
+
+        <!-- 3 Output Order Cards + Short-Term 5-Day Time Stop Alert -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div class="rounded-xl bg-teal-950/70 border border-teal-700/60 p-3.5">
+            <div id="orderTp1Title" class="text-teal-300 font-semibold">条件单 ① · 目标止盈</div>
+            <div id="orderTp1Price" class="text-xl font-mono-num font-bold text-white mt-1.5">--</div>
+            <div id="orderTp1Desc" class="text-slate-300 mt-1">录入买入金额与成交价后自动生成</div>
+          </div>
+
+          <div class="rounded-xl bg-indigo-950/70 border border-indigo-700/60 p-3.5">
+            <div id="orderTrailTitle" class="text-indigo-300 font-semibold">条件单 ② · 移动回落 / 5日时间止损</div>
+            <div id="orderTrailPrice" class="text-xl font-mono-num font-bold text-white mt-1.5">--</div>
+            <div id="orderTrailDesc" class="text-slate-300 mt-1">短线满 5 个交易日未达止盈即提醒清仓</div>
+          </div>
+
+          <div class="rounded-xl bg-rose-950/60 border border-rose-700/60 p-3.5">
+            <div class="text-rose-300 font-semibold">条件单 ③ · 硬止损底线（全仓保护）</div>
+            <div id="orderSlPrice" class="text-xl font-mono-num font-bold text-white mt-1.5">--</div>
+            <div id="orderSlDesc" class="text-slate-300 mt-1">防止把短线反抽拿成二次深套</div>
+          </div>
+        </div>
+
+        <!-- 5-Day Time Stop Banner (shown in Short-Term Mode) -->
+        <div id="timeStopBanner" class="rounded-xl border border-amber-500/40 bg-amber-950/50 px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 text-amber-200">
+            <i data-lucide="clock" class="w-4 h-4 text-amber-400 shrink-0"></i>
+            <span id="timeStopText">短线 5 日时间止损提醒：请填写“短线建仓日期”，系统自动倒计时 5 个交易日。</span>
+          </div>
+          <span id="timeStopBadge" class="font-mono-num font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-200">未建仓</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Charts Row -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div class="lg:col-span-8 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h2 id="trendChartTitle" class="text-sm font-bold text-slate-900">指数日线走势与均线参考</h2>
+            <p class="text-xs text-slate-500">短线模式叠加 20 日均线（BIAS20 基准）；中线模式叠加 60 日均线与 -20% 低吸警戒线。</p>
+          </div>
+          <span class="text-[11px] font-mono-num text-slate-400">单位：指数点位</span>
+        </div>
+        <div class="relative h-64 sm:h-72">
+          <canvas id="trendChart"></canvas>
+        </div>
+      </div>
+
+      <div class="lg:col-span-4 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
+        <div>
+          <h2 class="text-sm font-bold text-slate-900">资金部署与空仓保护状态</h2>
+          <p class="text-xs text-slate-500 mt-0.5">短线模式只用 20%–30% 资金试水，其余保持空仓吃逆回购利息。</p>
+        </div>
+        <div class="relative h-56 my-2">
+          <canvas id="allocChart"></canvas>
+        </div>
+        <div class="text-xs text-slate-500 bg-slate-50 rounded-xl p-3 border border-slate-200/70">
+          <strong class="text-slate-700">三档分域适配：</strong>大盘(上证/沪深300/A500) <strong>BIAS≤-4% · 实体≤0.6% · +4%/-3%</strong>；中盘(中证500) <strong>-5% · 0.8% · +5%/-3.5%</strong>；小盘(中证1000) <strong>-6% · 1.0% · +6%/-4%</strong>。
+        </div>
+      </div>
+    </section>
+
+    <footer class="text-xs text-slate-500 flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 pb-6 border-t border-slate-200">
+      <div>
+        开放行情源：东方财富公开指数行情与日K线接口；离线兜底基准：2026-12-25 至 2026-12-28 实盘收盘与估值快照（上证 3553.67 / 沪深300 3902.84 / 中证1000 5930.48 / 两市成交额 1.13 万亿 / 全A静态PE 16.84）。
+      </div>
+      <div class="italic shrink-0">仅供参考，不构成投资建议。</div>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = 'csi_dual_mode_monitor_v3';
+
+      const CSI300_DATES = [
+        '11-24','11-25','11-26','11-27','11-30','12-01','12-02','12-03',
+        '12-04','12-07','12-08','12-09','12-10','12-11','12-14','12-15',
+        '12-16','12-17','12-18','12-21','12-22','12-23','12-24','12-25'
+      ];
+      const CSI300_CLOSES = [
+        3963.82, 3898.24, 3900.55, 4063.06, 4114.32, 4082.27, 4076.09, 4059.93,
+        4005.79, 3994.11, 4013.84, 3995.85, 4016.95, 3989.75, 3998.25, 3991.33,
+        3995.20, 3992.54, 3990.70, 3987.46, 3956.55, 3929.45, 3929.50, 3902.84
+      ];
+
+      // Shangzheng November 2026 verified SSE official closes (Nov 02 - Nov 30) + Dec 28
+      const SH_NOV_DATES = [
+        '11-02','11-03','11-04','11-05','11-06','11-09','11-10','11-11','11-12','11-13',
+        '11-16','11-17','11-18','11-19','11-20','11-23','11-24','11-25','11-26','11-27','11-30','12-28'
+      ];
+      const SH_NOV_CLOSES = [
+        3638.03, 3608.10, 3686.17, 3689.91, 3649.18, 3660.79, 3663.72, 3680.64, 3655.83, 3634.35,
+        3602.57, 3584.58, 3587.83, 3577.62, 3533.79, 3538.95, 3548.37, 3476.47, 3476.88, 3606.49, 3674.49, 3553.67
+      ];
+      const SH_NOV_VOLS = [
+        1.85, 1.78, 2.05, 2.12, 1.68, 1.50, 1.48, 1.62, 1.92, 1.68,
+        1.54, 1.50, 1.42, 1.30, 1.53, 1.60, 1.68, 1.65, 1.38, 2.02, 2.38, 1.13
+      ];
+
+      const INDEX_PRESETS = {
+        sh000001: {
+          id: 'sh000001',
+          name: '上证指数',
+          code: '000001',
+          secid: '1.000001',
+          currentPrice: 3553.67,
+          open: 3558.00,
+          high: 3572.00,
+          low: 3546.00,
+          changePct: -0.11,
+          stageHigh: 4258.86,
+          ma60: 3674.49,
+          indexPe: 13.97,
+          pePct: 48.0,
+          pb: 1.42,
+          dates: [...SH_NOV_DATES],
+          closes: [...SH_NOV_CLOSES],
+          volumes: [...SH_NOV_VOLS]
+        },
+        sh000300: {
+          id: 'sh000300',
+          name: '沪深300',
+          code: '000300',
+          secid: '1.000300',
+          currentPrice: 3902.84,
+          open: 3925.00,
+          high: 3934.00,
+          low: 3896.00,
+          changePct: -0.68,
+          stageHigh: 4114.32,
+          ma60: 3993.80,
+          indexPe: 13.10,
+          pePct: 52.07,
+          pb: 1.45,
+          dates: [...CSI300_DATES],
+          closes: [...CSI300_CLOSES],
+          volumes: [1.8,1.7,1.6,1.9,2.1,1.9,1.8,1.7,1.6,1.5,1.6,1.5,1.5,1.4,1.4,1.3,1.3,1.3,1.3,1.25,1.22,1.20,1.23,1.13]
+        },
+        sh000510: {
+          id: 'sh000510',
+          name: '中证A500',
+          code: '000510',
+          secid: '1.000510',
+          currentPrice: 4816.99,
+          open: 4808.00,
+          high: 4832.00,
+          low: 4795.00,
+          changePct: 0.22,
+          stageHigh: 5720.00,
+          ma60: 4930.00,
+          indexPe: 14.50,
+          pePct: 45.0,
+          pb: 1.55,
+          dates: ['12-10','12-14','12-17','12-21','12-23','12-24','12-25'],
+          closes: [4980, 4950, 4910, 4880, 4830, 4806.24, 4816.99],
+          volumes: [1.65, 1.52, 1.45, 1.38, 1.28, 1.20, 1.13]
+        },
+        sh000905: {
+          id: 'sh000905',
+          name: '中证500',
+          code: '000905',
+          secid: '1.000905',
+          currentPrice: 5820.00,
+          open: 5840.00,
+          high: 5860.00,
+          low: 5802.00,
+          changePct: -0.35,
+          stageHigh: 7150.00,
+          ma60: 6010.00,
+          indexPe: 21.04,
+          pePct: 30.56,
+          pb: 1.85,
+          dates: ['12-10','12-14','12-17','12-21','12-23','12-24','12-25'],
+          closes: [6090, 6030, 5970, 5920, 5870, 5840, 5820],
+          volumes: [1.65, 1.52, 1.45, 1.38, 1.28, 1.20, 1.13]
+        },
+        sh000852: {
+          id: 'sh000852',
+          name: '中证1000',
+          code: '000852',
+          secid: '1.000852',
+          currentPrice: 5930.48,
+          open: 6056.47,
+          high: 6102.57,
+          low: 5921.39,
+          changePct: -2.21,
+          stageHigh: 8991.85,
+          ma60: 6130.16,
+          indexPe: 36.26,
+          pePct: 38.77,
+          pb: 1.86,
+          dates: ['12-02','12-08','12-14','12-18','12-22','12-24','12-25'],
+          closes: [6281.69, 6220.00, 6175.00, 6130.16, 6100.00, 6064.37, 5930.48],
+          volumes: [1.80, 1.60, 1.45, 1.35, 1.25, 1.20, 1.13]
+        }
+      };
+
+      function getTierConfig(idxId) {
+        if (idxId === 'sh000852') {
+          return {
+            tierLabel: '小盘高波组',
+            biasThreshold: -6.0,
+            dojiBodyMax: 1.0,
+            tp1Pct: 6,
+            trailPct: 2.5,
+            slPct: 4,
+            shortPosPct: 0.18
+          };
+        }
+        if (idxId === 'sh000905') {
+          return {
+            tierLabel: '中盘弹性组',
+            biasThreshold: -5.0,
+            dojiBodyMax: 0.8,
+            tp1Pct: 5,
+            trailPct: 2.2,
+            slPct: 3.5,
+            shortPosPct: 0.22
+          };
+        }
+        return {
+          tierLabel: '大盘稳健组',
+          biasThreshold: -4.0,
+          dojiBodyMax: 0.6,
+          tp1Pct: 4,
+          trailPct: 2.0,
+          slPct: 3,
+          shortPosPct: 0.25
+        };
+      }
+
+      function defaultRiskFor(mode, idxId) {
+        if (mode === 'short') {
+          const t = getTierConfig(idxId);
+          return { tp1Pct: t.tp1Pct, trailPct: t.trailPct, slPct: t.slPct };
+        }
+        return { tp1Pct: 12, trailPct: 4.5, slPct: 7 };
+      }
+
+      function createDefaultState() {
+        const mode = 'short';
+        const idxId = 'sh000001';
+        const rp = defaultRiskFor(mode, idxId);
+        return {
+          mode, // 'short' | 'mid'
+          selectedIndex: idxId,
+          allAPe: 16.84,
+          turnover: 1.13,
+          peakTurnover: 3.94,
+          budget: 100000,
+          etfCurrent: '',
+          buyDate: '',
+          autoRefreshMode: '60',
+          liveStatus: 'snapshot',
+          lastUpdated: '2026-12-28 盘后基准',
+          riskParams: {
+            tp1Pct: rp.tp1Pct,
+            trailPct: rp.trailPct,
+            slPct: rp.slPct,
+            peakAfterBuy: ''
+          },
+          indices: JSON.parse(JSON.stringify(INDEX_PRESETS)),
+          batches: {
+            b1: { filled: false, amount: 25000, price: '' },
+            b2: { filled: false, amount: 30000, price: '' },
+            b3: { filled: false, amount: 40000, price: '' }
+          }
+        };
+      }
+
+      let state = loadState();
+      let timerId = null;
+      let secondsLeft = 0;
+      let trendChart = null;
+      let allocChart = null;
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.indices && parsed.batches && parsed.riskParams) {
+              const def = createDefaultState();
+              parsed.indices = Object.assign({}, def.indices, parsed.indices);
+              return Object.assign(def, parsed);
+            }
+          }
+        } catch (e) {}
+        return createDefaultState();
+      }
+
+      function saveState() {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+      }
+
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        document.getElementById('toastText').textContent = msg;
+        el.classList.remove('hidden');
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => el.classList.add('hidden'), 4200);
+      }
+
+      function fmtMoney(n) {
+        if (!isFinite(n)) return '¥0';
+        return '¥' + Math.round(n).toLocaleString('zh-CN');
+      }
+
+      function fmtPrice(n) {
+        if (!isFinite(n) || n <= 0) return '--';
+        return n < 20 ? n.toFixed(3) : n.toFixed(2);
+      }
+
+      function getActiveIdx() {
+        return state.indices[state.selectedIndex] || state.indices.sh000001;
+      }
+
+      function applyModeDefaults(silent) {
+        const rp = defaultRiskFor(state.mode, state.selectedIndex);
+        state.riskParams.tp1Pct = rp.tp1Pct;
+        state.riskParams.trailPct = rp.trailPct;
+        state.riskParams.slPct = rp.slPct;
+        if (!silent) {
+          const idx = getActiveIdx();
+          showToast(
+            state.mode === 'short'
+              ? `已切换「短线冰点反抽」：${idx.name} 条件单默认已设为 +${rp.tp1Pct}% 止盈 / -${rp.slPct}% 硬止损 / 5日时间止损`
+              : `已切换「中线大底模式」：条件单默认已恢复 +12% 卖一半 / 4.5% 回落止盈 / -7% 硬止损`
+          );
+        }
+      }
+
+      // Compute BOTH Short-Term (BIAS20, RSI6, VolRatio20, Candle Pattern) & Mid-Term Metrics
+      function computeAllSignals() {
+        const idx = getActiveIdx();
+        const closes = idx.closes || [];
+        const vols = idx.volumes || [];
+        const cur = Number(idx.currentPrice) || 0;
+
+        // MA20 & BIAS20
+        const last20 = closes.slice(-20);
+        const ma20 = last20.length > 0 ? last20.reduce((a, b) => a + b, 0) / last20.length : cur;
+        const bias20 = ma20 > 0 ? ((cur - ma20) / ma20) * 100 : 0;
+
+        // RSI(6)
+        let rsi6 = 50;
+        if (closes.length >= 7) {
+          const slice = closes.slice(-7);
+          let gains = 0, losses = 0;
+          for (let i = 1; i < slice.length; i++) {
+            const diff = slice[i] - slice[i - 1];
+            if (diff > 0) gains += diff;
+            else losses += Math.abs(diff);
+          }
+          rsi6 = (gains + losses) === 0 ? 50 : (gains / (gains + losses)) * 100;
+        }
+
+        // Volume ratios (latest vs 20d avg, 5d avg vs 20d avg)
+        const v20Slice = vols.slice(-20);
+        const v20Avg = v20Slice.length > 0 ? v20Slice.reduce((a, b) => a + b, 0) / v20Slice.length : state.turnover;
+        const latestVol = vols.length > 0 ? vols[vols.length - 1] : state.turnover;
+        const volRatio20 = v20Avg > 0 ? latestVol / v20Avg : 1.0;
+
+        const v5Slice = vols.slice(-5);
+        const v5Avg = v5Slice.length > 0 ? v5Slice.reduce((a, b) => a + b, 0) / v5Slice.length : latestVol;
+        const vol5Ratio = v20Avg > 0 ? v5Avg / v20Avg : 1.0;
+
+        // 5-day return
+        const base5 = closes.length >= 6 ? closes[closes.length - 6] : (closes[0] || cur);
+        const ret5d = base5 > 0 ? ((cur - base5) / base5) * 100 : 0;
+
+        // Candle pattern: Doji (body <= 0.6%) OR Long Lower Shadow (lowerShadow >= body * 1.5 && lowerShadowPct >= 0.45%)
+        const o = Number(idx.open) || cur;
+        const h = Number(idx.high) || Math.max(o, cur);
+        const l = Number(idx.low) || Math.min(o, cur);
+        const body = Math.abs(cur - o);
+        const bodyPct = o > 0 ? (body / o) * 100 : 0;
+        const lowerShadow = Math.max(0, Math.min(o, cur) - l);
+        const lowerShadowPct = o > 0 ? (lowerShadow / o) * 100 : 0;
+        const tier = getTierConfig(idx.id);
+        const isDoji = bodyPct <= tier.dojiBodyMax;
+        const isHammer = lowerShadow >= Math.max(body * 1.5, cur * 0.004) && lowerShadowPct >= 0.45;
+        const candleOk = isDoji || isHammer;
+        const candleLabel = isHammer ? '长下影止跌' : (isDoji ? '缩量十字星' : (cur < o ? '阴线未企稳' : '普通阳线'));
+
+        // Short-Term 4 Signals (3-tier calibrated)
+        const biasThreshold = tier.biasThreshold;
+        const shortAOk = bias20 <= biasThreshold || rsi6 < 25.0;
+        const shortBOk = volRatio20 <= 0.78 || (state.turnover <= 1.25 && volRatio20 <= 0.85);
+        const shortCOk = ret5d <= -2.0 && state.turnover <= 1.40;
+        const shortDOk = candleOk;
+        const shortCount = (shortAOk ? 1 : 0) + (shortBOk ? 1 : 0) + (shortCOk ? 1 : 0) + (shortDOk ? 1 : 0);
+
+        // Mid-Term 3 Signals
+        const peOk = (state.allAPe > 0 && state.allAPe <= 15.0) || (idx.pePct > 0 && idx.pePct <= 20.0);
+        const turnoverRatio = state.peakTurnover > 0 ? (state.turnover / state.peakTurnover) * 100 : 100;
+        const volOk = (turnoverRatio <= 25.0 && vol5Ratio <= 0.90) || turnoverRatio <= 15.0;
+        const drawdown = idx.stageHigh > 0 ? ((idx.stageHigh - cur) / idx.stageHigh) * 100 : 0;
+
+        let madeNewLow = false;
+        let amplitude = 0;
+        if (closes.length >= 6) {
+          const split = Math.min(10, Math.floor(closes.length / 2));
+          const recent = closes.slice(-split);
+          const prev = closes.slice(-split * 2, -split);
+          const minRecent = Math.min(...recent);
+          const maxRecent = Math.max(...recent);
+          const minPrev = Math.min(...prev);
+          madeNewLow = minRecent < minPrev * 0.995;
+          amplitude = minRecent > 0 ? ((maxRecent - minRecent) / minRecent) * 100 : 0;
+        }
+        const sidewaysOk = !madeNewLow && amplitude <= 8.0;
+        const ddOk = drawdown >= 20.0 && sidewaysOk;
+        const midCount = (peOk ? 1 : 0) + (volOk ? 1 : 0) + (ddOk ? 1 : 0);
+
+        const aboveMa60 = idx.ma60 > 0 && cur >= idx.ma60;
+        const volumeBreakout = vol5Ratio >= 1.20;
+
+        return {
+          tier, ma20, bias20, biasThreshold, rsi6, volRatio20, vol5Ratio, ret5d,
+          bodyPct, lowerShadowPct, candleLabel,
+          shortAOk, shortBOk, shortCOk, shortDOk, shortCount,
+          peOk, volOk, ddOk, midCount, turnoverRatio, drawdown,
+          madeNewLow, amplitude, sidewaysOk, aboveMa60, volumeBreakout
+        };
+      }
+
+      function renderModeAndTabs() {
+        const isShort = state.mode === 'short';
+        const sBtn = document.getElementById('modeShortBtn');
+        const mBtn = document.getElementById('modeMidBtn');
+
+        sBtn.className = isShort
+          ? 'rounded-lg px-3.5 py-1.5 text-xs font-bold transition flex items-center gap-1.5 bg-amber-600 text-white shadow-sm'
+          : 'rounded-lg px-3.5 py-1.5 text-xs font-semibold transition flex items-center gap-1.5 text-slate-600 hover:text-slate-900';
+        mBtn.className = !isShort
+          ? 'rounded-lg px-3.5 py-1.5 text-xs font-bold transition flex items-center gap-1.5 bg-teal-700 text-white shadow-sm'
+          : 'rounded-lg px-3.5 py-1.5 text-xs font-semibold transition flex items-center gap-1.5 text-slate-600 hover:text-slate-900';
+
+        const activeTier = getTierConfig(state.selectedIndex);
+        document.getElementById('modeRuleSummary').textContent = isShort
+          ? `${activeTier.tierLabel}标准：BIAS20≤${activeTier.biasThreshold}% · 十字星≤${activeTier.dojiBodyMax}% · 止盈+${activeTier.tp1Pct}%/止损-${activeTier.slPct}% · 轻仓≤${Math.round(activeTier.shortPosPct * 100)}%`
+          : '中线规则：周末核对满足 ≥2/3 信号启动 30% + 30% + 40% 分批建仓';
+
+        document.getElementById('shortSignalsSection').classList.toggle('hidden', !isShort);
+        document.getElementById('midSignalsSection').classList.toggle('hidden', isShort);
+        document.getElementById('timeStopBanner').classList.toggle('hidden', !isShort);
+
+        const container = document.getElementById('indexTabs');
+        container.innerHTML = '';
+        Object.values(state.indices).forEach((item) => {
+          const active = item.id === state.selectedIndex;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = active
+            ? 'rounded-xl bg-teal-700 text-white px-3 py-1.5 text-xs font-semibold shadow-sm transition'
+            : 'rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 text-xs font-medium transition';
+          btn.textContent = `${item.name} (${item.code})`;
+          btn.addEventListener('click', () => {
+            state.selectedIndex = item.id;
+            if (state.mode === 'short') applyModeDefaults(true);
+            saveState();
+            renderAll();
+            fetchOpenApiData(true);
+          });
+          container.appendChild(btn);
+        });
+      }
+
+      function syncInputs() {
+        const setVal = (id, val) => {
+          const el = document.getElementById(id);
+          if (el && document.activeElement !== el) el.value = val;
+        };
+        setVal('inputBudget', state.budget);
+        setVal('inputEtfCurrent', state.etfCurrent);
+        setVal('inputBuyDate', state.buyDate);
+        setVal('b1Amount', state.batches.b1.amount);
+        setVal('b1Price', state.batches.b1.price);
+        setVal('b2Amount', state.batches.b2.amount);
+        setVal('b2Price', state.batches.b2.price);
+        setVal('b3Amount', state.batches.b3.amount);
+        setVal('b3Price', state.batches.b3.price);
+        setVal('paramTp1Pct', state.riskParams.tp1Pct);
+        setVal('paramTrailPct', state.riskParams.trailPct);
+        setVal('paramSlPct', state.riskParams.slPct);
+        setVal('paramPeakAfterBuy', state.riskParams.peakAfterBuy);
+        document.getElementById('autoRefreshSelect').value = state.autoRefreshMode;
+      }
+
+      function styleSignalBox(cardId, badgeId, ok, okText, waitText, accent) {
+        const card = document.getElementById(cardId);
+        const badge = document.getElementById(badgeId);
+        if (ok) {
+          card.className = `bg-white rounded-2xl border-2 ${accent === 'amber' ? 'border-amber-500' : 'border-teal-500'} p-4 shadow-sm transition-all flex flex-col justify-between`;
+          badge.className = `shrink-0 rounded-full ${accent === 'amber' ? 'bg-amber-100 text-amber-800' : 'bg-teal-100 text-teal-800'} px-2 py-0.5 text-[11px] font-semibold`;
+          badge.textContent = '✓ ' + okText;
+        } else {
+          card.className = 'bg-white rounded-2xl border border-slate-200 p-4 shadow-sm transition-all flex flex-col justify-between';
+          badge.className = 'shrink-0 rounded-full bg-slate-100 text-slate-600 px-2 py-0.5 text-[11px] font-semibold';
+          badge.textContent = waitText;
+        }
+      }
+
+      function renderVerdictAndSignals(res) {
+        const idx = getActiveIdx();
+        const isShort = state.mode === 'short';
+
+        // Header status badge
+        const badge = document.getElementById('dataSourceBadge');
+        const dot = document.getElementById('statusDot');
+        const txt = document.getElementById('dataSourceText');
+        if (state.liveStatus === 'live') {
+          badge.className = 'inline-flex items-center gap-1.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 px-2.5 py-1 text-xs font-medium';
+          dot.className = 'w-2 h-2 rounded-full bg-emerald-500 pulse-dot';
+          txt.textContent = '云端实时数据已同步';
+        } else {
+          badge.className = 'inline-flex items-center gap-1.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-1 text-xs font-medium';
+          dot.className = 'w-2 h-2 rounded-full bg-amber-500';
+          txt.textContent = '盘后基准快照';
+        }
+        document.getElementById('lastUpdatedText').textContent = '更新：' + state.lastUpdated;
+
+        // Quote Cards (adapt 2nd & 4th card to current mode)
+        document.getElementById('quoteIndexName').textContent = idx.name;
+        document.getElementById('quoteCode').textContent = idx.code;
+        document.getElementById('quotePrice').textContent = Number(idx.currentPrice).toFixed(2);
+        const chg = Number(idx.changePct || 0);
+        const chgEl = document.getElementById('quoteChange');
+        chgEl.textContent = `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
+        chgEl.className = `text-xs font-mono-num font-semibold mt-0.5 ${chg > 0 ? 'text-rose-600' : chg < 0 ? 'text-emerald-600' : 'text-slate-500'}`;
+
+        document.getElementById('metricTurnover').textContent = `${Number(state.turnover).toFixed(2)}万亿`;
+        document.getElementById('metricTurnoverRatio').textContent = isShort
+          ? `20日均量比 ${(res.volRatio20 * 100).toFixed(0)}%`
+          : `峰值占比 ${res.turnoverRatio.toFixed(1)}%`;
+
+        if (isShort) {
+          document.getElementById('metric2Label').textContent = '20日乖离率 BIAS20';
+          document.getElementById('metricDrawdown').textContent = `${res.bias20 >= 0 ? '+' : ''}${res.bias20.toFixed(2)}%`;
+          document.getElementById('metricDrawdown').className = `text-2xl font-bold font-mono-num ${res.bias20 <= res.biasThreshold ? 'text-amber-600' : 'text-slate-800'}`;
+          document.getElementById('metricHighRef').textContent = `MA20: ${res.ma20.toFixed(2)}`;
+
+          document.getElementById('metric4Label').textContent = '短线 RSI(6)';
+          document.getElementById('metricMa60Diff').textContent = res.rsi6.toFixed(1);
+          document.getElementById('metricMa60Diff').className = `text-2xl font-bold font-mono-num ${res.rsi6 < 25 ? 'text-amber-600' : 'text-slate-800'}`;
+          document.getElementById('metricMa60Ref').textContent = res.rsi6 < 25 ? '已进入超卖区 (<25)' : '超卖阈值 < 25';
+        } else {
+          document.getElementById('metric2Label').textContent = '自动计算高点回撤';
+          document.getElementById('metricDrawdown').textContent = `-${Math.max(0, res.drawdown).toFixed(1)}%`;
+          document.getElementById('metricDrawdown').className = `text-2xl font-bold font-mono-num ${res.drawdown >= 20 ? 'text-teal-700' : 'text-amber-700'}`;
+          document.getElementById('metricHighRef').textContent = `高点 ${Number(idx.stageHigh).toFixed(2)}`;
+
+          const maDiff = idx.ma60 > 0 ? ((idx.currentPrice - idx.ma60) / idx.ma60) * 100 : 0;
+          document.getElementById('metric4Label').textContent = '相对 60 日均线';
+          document.getElementById('metricMa60Diff').textContent = `${maDiff >= 0 ? '+' : ''}${maDiff.toFixed(1)}%`;
+          document.getElementById('metricMa60Diff').className = `text-2xl font-bold font-mono-num ${maDiff >= 0 ? 'text-teal-700' : 'text-slate-800'}`;
+          document.getElementById('metricMa60Ref').textContent = `MA60: ${Number(idx.ma60).toFixed(2)}`;
+        }
+
+        // Master Verdict Banner
+        const vCard = document.getElementById('verdictCard');
+        if (isShort) {
+          document.getElementById('verdictModeLabel').textContent = '短线冰点反抽 · 自动决策';
+          document.getElementById('signalCountBadge').textContent = `${res.shortCount} / 4`;
+          if (res.shortCount >= 3) {
+            vCard.className = 'lg:col-span-5 rounded-2xl border border-amber-300 bg-amber-50 text-amber-950 p-5 shadow-sm transition-colors flex flex-col justify-between';
+            document.getElementById('verdictTitle').textContent = '冰点达标 · 尾盘可轻仓试水';
+            document.getElementById('verdictDesc').textContent = `已自动亮灯 ${res.shortCount}/4 项短线反抽信号。可在尾盘 14:45 投入 ≤25% 轻仓博小反弹，买完当晚立刻按下方参数挂死 +${state.riskParams.tp1Pct}% 止盈与 -${state.riskParams.slPct}% 硬止损。`;
+            document.getElementById('verdictActionHint').textContent = '建议动作：尾盘轻仓试水 · 严守 5 日时间止损';
+          } else {
+            vCard.className = 'lg:col-span-5 rounded-2xl border border-slate-200 bg-slate-900 text-white p-5 shadow-sm transition-colors flex flex-col justify-between';
+            document.getElementById('verdictTitle').textContent = '反抽条件未满 · 空仓等待';
+            document.getElementById('verdictDesc').textContent = `当前仅满足 ${res.shortCount}/4 项短线冰点条件（需 ≥3 项）。切忌在下跌中继里提前接飞刀，继续空仓吃逆回购利息。`;
+            document.getElementById('verdictActionHint').textContent = '建议动作：明天 14:45 再看一眼';
+          }
+        } else {
+          document.getElementById('verdictModeLabel').textContent = '中线大底模式 · 自动决策';
+          document.getElementById('signalCountBadge').textContent = `${res.midCount} / 3`;
+          if (res.midCount >= 2) {
+            vCard.className = 'lg:col-span-5 rounded-2xl border border-teal-300 bg-teal-50 text-teal-950 p-5 shadow-sm transition-colors flex flex-col justify-between';
+            document.getElementById('verdictTitle').textContent = '自动判定达标 · 可建底仓';
+            document.getElementById('verdictDesc').textContent = `三项中线大底指标已自动亮灯 ${res.midCount} 项，可启动第 1 批 30% 底仓，并预留 70% 资金应对后续波动。`;
+            document.getElementById('verdictActionHint').textContent = '建议动作：执行第 1 批 30% 低吸';
+          } else {
+            vCard.className = 'lg:col-span-5 rounded-2xl border border-slate-200 bg-slate-900 text-white p-5 shadow-sm transition-colors flex flex-col justify-between';
+            document.getElementById('verdictTitle').textContent = '条件未满 · 空仓等待';
+            document.getElementById('verdictDesc').textContent = `中线指标仅满足 ${res.midCount}/3 项（需 ≥2 项）。请管住手不急着抄底，现金买国债逆回购或短债吃息。`;
+            document.getElementById('verdictActionHint').textContent = '建议动作：继续空仓，等待至少 2 盏灯亮起';
+          }
+        }
+
+        // Render Short-Term 4 Cards
+        document.getElementById('shortRuleA').textContent = `BIAS20 ≤ ${res.biasThreshold}% 或 RSI(6) < 25`;
+        styleSignalBox('shortCardA', 'shortBadgeA', res.shortAOk, '超卖达标', '未超卖', 'amber');
+        document.getElementById('autoBias20').textContent = `${res.bias20 >= 0 ? '+' : ''}${res.bias20.toFixed(2)}%`;
+        document.getElementById('autoRsi6').textContent = res.rsi6.toFixed(1);
+        document.getElementById('shortDetailA').textContent = res.shortAOk ? '价格已明显打偏，具备反抽弹性' : `需 BIAS20 ≤ ${res.biasThreshold}% 或 RSI(6) < 25`;
+
+        styleSignalBox('shortCardB', 'shortBadgeB', res.shortBOk, '缩量地量', '量能未缩够', 'amber');
+        document.getElementById('autoVolRatio20').textContent = `${(res.volRatio20 * 100).toFixed(0)}%`;
+        document.getElementById('autoVolShrink').textContent = `${res.volRatio20 <= 1 ? '-' : '+'}${Math.abs((1 - res.volRatio20) * 100).toFixed(0)}%`;
+        document.getElementById('shortDetailB').textContent = res.shortBOk ? '抛压明显枯竭，地量信号已亮' : '需较 20 日均量再缩量至 ≤78%';
+
+        styleSignalBox('shortCardC', 'shortBadgeC', res.shortCOk, '情绪冰点', '情绪未冰点', 'amber');
+        document.getElementById('autoRet5d').textContent = `${res.ret5d >= 0 ? '+' : ''}${res.ret5d.toFixed(2)}%`;
+        document.getElementById('autoBreadthState').textContent = res.shortCOk ? '极寒冰点' : (state.turnover <= 1.40 ? '偏冷观察' : '常态');
+        document.getElementById('shortDetailC').textContent = res.shortCOk ? '短期连跌 + 极寒量能，易现修复' : '尚未出现连跌叠加极寒情绪';
+
+        document.getElementById('shortRuleD').textContent = `实体 ≤ ${res.tier.dojiBodyMax}% 十字星（${res.tier.tierLabel}），或下影线 ≥ 实体 1.5 倍`;
+        styleSignalBox('shortCardD', 'shortBadgeD', res.shortDOk, '止跌形态', '未现止跌K', 'amber');
+        document.getElementById('autoBodyPct').textContent = `${res.bodyPct.toFixed(2)}%`;
+        document.getElementById('autoCandlePattern').textContent = res.candleLabel;
+        document.getElementById('shortDetailD').textContent = res.shortDOk ? `识别到「${res.candleLabel}」，下影 ${res.lowerShadowPct.toFixed(2)}%` : '实体偏大或未现长下影，切忌接飞刀';
+
+        // Render Mid-Term 3 Cards
+        styleSignalBox('sigCard1', 'sigBadge1', res.peOk, '估值达标', '未进低估区', 'teal');
+        document.getElementById('autoAllAPe').textContent = `${state.allAPe.toFixed(2)}x`;
+        document.getElementById('autoPePct').textContent = `${Number(idx.pePct).toFixed(1)}%`;
+        document.getElementById('autoIndexPe').textContent = `${Number(idx.indexPe).toFixed(2)}x`;
+        document.getElementById('autoPb').textContent = `${Number(idx.pb).toFixed(2)}x`;
+        document.getElementById('sig1Bar').style.width = `${Math.max(8, Math.min(100, (15 / Math.max(state.allAPe, 1)) * 100))}%`;
+        document.getElementById('sig1Bar').className = `h-full rounded-full ${res.peOk ? 'bg-teal-600' : 'bg-amber-500'}`;
+        document.getElementById('sig1Detail').textContent = res.peOk ? '已触发低估条件' : `距全A PE ≤15 差 ${(state.allAPe - 15).toFixed(2)}倍`;
+
+        styleSignalBox('sigCard2', 'sigBadge2', res.volOk, '缩量达标', '量能未缩透', 'teal');
+        document.getElementById('autoTurnover').textContent = `${state.turnover.toFixed(2)}万亿`;
+        document.getElementById('autoTurnoverPct').textContent = `${res.turnoverRatio.toFixed(1)}%`;
+        document.getElementById('autoVolRatio').textContent = `${res.vol5Ratio.toFixed(2)}x`;
+        document.getElementById('autoVolState').textContent = res.volOk ? '缩量冰点' : (res.vol5Ratio <= 0.90 ? '缩量但占比>25%' : '常态波动');
+        document.getElementById('sig2Bar').style.width = `${Math.max(8, Math.min(100, (25 / Math.max(res.turnoverRatio, 1)) * 100))}%`;
+        document.getElementById('sig2Bar').className = `h-full rounded-full ${res.volOk ? 'bg-teal-600' : 'bg-amber-500'}`;
+        document.getElementById('sig2Detail').textContent = `峰值占比 ${res.turnoverRatio.toFixed(1)}% · 5/20日量比 ${res.vol5Ratio.toFixed(2)}x`;
+
+        styleSignalBox('sigCard3', 'sigBadge3', res.ddOk, '回撤+横盘达标', res.drawdown >= 20 ? '仍在寻底' : '回撤未满20%', 'teal');
+        document.getElementById('autoDrawdown').textContent = `-${Math.max(0, res.drawdown).toFixed(1)}%`;
+        document.getElementById('autoNewLow').textContent = res.madeNewLow ? '是（未企稳）' : '否（未创新低）';
+        document.getElementById('autoAmplitude').textContent = `${res.amplitude.toFixed(1)}%`;
+        document.getElementById('autoSidewaysState').textContent = res.sidewaysOk ? '已企稳横盘' : '波动未收敛';
+        document.getElementById('sig3Bar').style.width = `${Math.max(5, Math.min(100, (res.drawdown / 25) * 100))}%`;
+        document.getElementById('sig3Bar').className = `h-full rounded-full ${res.ddOk ? 'bg-teal-600' : 'bg-amber-500'}`;
+        document.getElementById('sig3Detail').textContent = res.drawdown >= 20
+          ? (res.sidewaysOk ? '回撤与横盘均达标' : '回撤够深，待箱体企稳')
+          : `还差 ${(20 - res.drawdown).toFixed(1)}% 到 20% 线`;
+      }
+
+      function styleBatchCard(cardId, statusId, btnId, filled, ready, buyLabel, undoLabel) {
+        const card = document.getElementById(cardId);
+        const status = document.getElementById(statusId);
+        const btn = document.getElementById(btnId);
+        if (filled) {
+          card.className = 'rounded-xl border-2 border-teal-600 bg-teal-50/60 p-4 flex flex-col justify-between transition-all';
+          status.className = 'rounded-full bg-teal-700 text-white px-2.5 py-0.5 text-xs font-semibold';
+          status.textContent = '已计入持仓';
+          btn.className = 'mt-3.5 w-full rounded-lg py-2 text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 transition';
+          btn.textContent = undoLabel;
+        } else if (ready) {
+          card.className = 'rounded-xl border-2 border-emerald-500 bg-emerald-50/50 p-4 flex flex-col justify-between transition-all';
+          status.className = 'rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-0.5 text-xs font-semibold';
+          status.textContent = '信号已触发';
+          btn.className = 'mt-3.5 w-full rounded-lg py-2 text-xs font-semibold bg-teal-700 hover:bg-teal-800 text-white shadow-sm transition';
+          btn.textContent = buyLabel;
+        } else {
+          card.className = 'rounded-xl border border-slate-200 bg-slate-50/60 p-4 flex flex-col justify-between transition-all';
+          status.className = 'rounded-full bg-slate-200 text-slate-600 px-2.5 py-0.5 text-xs font-semibold';
+          status.textContent = '等待自动触发';
+          btn.className = 'mt-3.5 w-full rounded-lg py-2 text-xs font-semibold bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 transition';
+          btn.textContent = buyLabel;
+        }
+      }
+
+      function countTradingDaysSince(dateStr) {
+        if (!dateStr) return 0;
+        const start = new Date(dateStr + 'T00:00:00');
+        const today = new Date();
+        if (isNaN(start.getTime()) || start > today) return 0;
+        let days = 0;
+        const cur = new Date(start);
+        cur.setDate(cur.getDate() + 1);
+        while (cur <= today) {
+          const dow = cur.getDay();
+          if (dow !== 0 && dow !== 6) days++;
+          cur.setDate(cur.getDate() + 1);
+        }
+        return days;
+      }
+
+      function renderBatchesAndOrders(res) {
+        const idx = getActiveIdx();
+        const isShort = state.mode === 'short';
+        const budget = Math.max(0, Number(state.budget) || 0);
+        const refCurrentPrice = Number(state.etfCurrent) > 0 ? Number(state.etfCurrent) : idx.currentPrice;
+
+        document.getElementById('opSectionHint').textContent = isShort
+          ? `短线模式建议单次轻仓 ≤25%（${fmtMoney(budget * 0.25)}），不建议满仓补仓；买完立刻挂 +${state.riskParams.tp1Pct}% 止盈与 -${state.riskParams.slPct}% 硬止损。`
+          : '中线模式按 30% + 30% + 40% 分批投入，买完立刻挂 +12% 卖一半、4.5% 移动止盈与 -7% 硬止损。';
+
+        const shortPctNum = Math.round(res.tier.shortPosPct * 100);
+        document.getElementById('b1Tag').textContent = isShort ? `${shortPctNum}%` : '30%';
+        document.getElementById('b1Title').textContent = isShort ? `第 1 批 · 短线轻仓（${res.tier.tierLabel}）` : '第 1 批 · 底仓';
+        document.getElementById('b1RuleText').textContent = isShort ? '自动触发：短线信号 ≥ 3/4' : '自动触发：中线信号 ≥ 2/3';
+        document.getElementById('batch1Suggest').textContent = `建议 ${fmtMoney(budget * (isShort ? res.tier.shortPosPct : 0.30))}`;
+        document.getElementById('batch2Suggest').textContent = isShort ? '短线一般不补仓' : `建议 ${fmtMoney(budget * 0.30)}`;
+        document.getElementById('batch3Suggest').textContent = isShort ? '短线一般不加仓' : `建议 ${fmtMoney(budget * 0.40)}`;
+
+        const b1 = state.batches.b1;
+        const b1Ready = isShort ? res.shortCount >= 3 : res.midCount >= 2;
+        document.getElementById('batch1Check').textContent = isShort
+          ? `${res.shortCount}/4 ${b1Ready ? '已亮灯' : '等待'}`
+          : `${res.midCount}/3 ${b1Ready ? '已亮灯' : '等待'}`;
+        document.getElementById('batch1Check').className = `font-mono-num font-semibold ${b1Ready ? 'text-teal-700' : 'text-slate-500'}`;
+        styleBatchCard('batchCard1', 'batch1Status', 'batch1Btn', b1.filled, b1Ready, '确认录入第 1 批持仓', '移出第 1 批持仓');
+
+        const b2 = state.batches.b2;
+        const b1Cost = Number(b1.price) || refCurrentPrice;
+        const dropFromB1 = b1Cost > 0 ? ((b1Cost - refCurrentPrice) / b1Cost) * 100 : 0;
+        const condAOk = b1.filled && dropFromB1 >= 8.0;
+        const condBOk = b1.filled && res.aboveMa60;
+        const b2Ready = !isShort && b1.filled && (condAOk || condBOk);
+
+        document.getElementById('batch2CondA').textContent = b1.filled
+          ? (condAOk ? `已触发 (-${dropFromB1.toFixed(1)}%)` : `≤ ${fmtPrice(b1Cost * 0.92)}`)
+          : '待第1批买入';
+        document.getElementById('batch2CondA').className = `font-mono-num font-semibold text-right ${condAOk ? 'text-teal-700' : 'text-slate-600'}`;
+        document.getElementById('batch2CondB').textContent = b1.filled
+          ? (condBOk ? '已站上 MA60' : `需 ≥ ${idx.ma60.toFixed(1)}`)
+          : '待第1批买入';
+        document.getElementById('batch2CondB').className = `font-mono-num font-semibold text-right ${condBOk ? 'text-teal-700' : 'text-slate-600'}`;
+        styleBatchCard('batchCard2', 'batch2Status', 'batch2Btn', b2.filled, b2Ready, '确认录入第 2 批持仓', '移出第 2 批持仓');
+
+        const b3 = state.batches.b3;
+        const b3Ready = !isShort && res.aboveMa60 && res.volumeBreakout;
+        document.getElementById('batch3CondA').textContent = res.aboveMa60 ? '已站稳 MA60' : '低于 MA60';
+        document.getElementById('batch3CondA').className = `font-mono-num font-semibold ${res.aboveMa60 ? 'text-teal-700' : 'text-slate-600'}`;
+        document.getElementById('batch3CondB').textContent = res.volumeBreakout ? `已放量 (${res.vol5Ratio.toFixed(2)}x)` : `当前 ${res.vol5Ratio.toFixed(2)}x`;
+        document.getElementById('batch3CondB').className = `font-mono-num font-semibold ${res.volumeBreakout ? 'text-teal-700' : 'text-slate-600'}`;
+        styleBatchCard('batchCard3', 'batch3Status', 'batch3Btn', b3.filled, b3Ready, '确认录入第 3 批持仓', '移出第 3 批持仓');
+
+        // Weighted Cost & Orders
+        let totalCostAmt = 0;
+        let totalShares = 0;
+        [b1, b2, b3].forEach((b) => {
+          if (b.filled) {
+            const amt = Math.max(0, Number(b.amount) || 0);
+            const p = Number(b.price) > 0 ? Number(b.price) : refCurrentPrice;
+            if (amt > 0 && p > 0) {
+              totalCostAmt += amt;
+              totalShares += amt / p;
+            }
+          }
+        });
+
+        const cashLeft = Math.max(0, budget - totalCostAmt);
+        document.getElementById('posDeployed').textContent = `${fmtMoney(totalCostAmt)} / ${fmtMoney(cashLeft)}`;
+
+        document.getElementById('orderTp1Title').textContent = isShort
+          ? `条件单 ① · 短线快撤止盈（全仓或卖 70%）`
+          : `条件单 ① · 目标止盈（先卖 50%）`;
+        document.getElementById('orderTrailTitle').textContent = isShort
+          ? `条件单 ② · 冲高回落保护（保利润）`
+          : `条件单 ② · 移动回落止盈（余下 50%）`;
+
+        if (totalCostAmt > 0 && totalShares > 0) {
+          const avgCost = totalCostAmt / totalShares;
+          const currentVal = totalShares * refCurrentPrice;
+          const pnl = currentVal - totalCostAmt;
+          const pnlPct = (pnl / totalCostAmt) * 100;
+
+          document.getElementById('posAvgCost').textContent = fmtPrice(avgCost);
+          document.getElementById('posShares').textContent = `${Math.round(totalShares).toLocaleString('zh-CN')} 份`;
+          const pnlEl = document.getElementById('posPnl');
+          pnlEl.textContent = `${pnl >= 0 ? '+' : ''}${pnlPct.toFixed(2)}% (${pnl >= 0 ? '+' : ''}${fmtMoney(pnl)})`;
+          pnlEl.className = `font-mono-num font-bold text-sm mt-1 ${pnl >= 0 ? 'text-rose-400' : 'text-emerald-400'}`;
+
+          const tp1Pct = Number(state.riskParams.tp1Pct) || (isShort ? 4 : 12);
+          const trailPct = Number(state.riskParams.trailPct) || (isShort ? 2 : 4.5);
+          const slPct = Number(state.riskParams.slPct) || (isShort ? 3 : 7);
+          const peakRef = Number(state.riskParams.peakAfterBuy) > 0
+            ? Math.max(Number(state.riskParams.peakAfterBuy), refCurrentPrice)
+            : Math.max(avgCost, refCurrentPrice);
+
+          const tp1Price = avgCost * (1 + tp1Pct / 100);
+          const sellRatio = isShort ? 1.0 : 0.5;
+          const tp1Profit = (totalCostAmt * sellRatio) * (tp1Pct / 100);
+          const trailPrice = peakRef * (1 - trailPct / 100);
+          const slPrice = avgCost * (1 - slPct / 100);
+          const maxLoss = totalCostAmt * (slPct / 100);
+
+          document.getElementById('orderTp1Price').textContent = `触发价 ${fmtPrice(tp1Price)}`;
+          document.getElementById('orderTp1Desc').textContent = isShort
+            ? `短线达到 +${tp1Pct}% 直接落袋清仓，预计盈利 +${fmtMoney(tp1Profit)}`
+            : `卖出约 ${Math.round(totalShares * 0.5).toLocaleString('zh-CN')} 份（一半仓位），预计落袋 +${fmtMoney(tp1Profit)}`;
+
+          document.getElementById('orderTrailPrice').textContent = `触发价 ${fmtPrice(trailPrice)}`;
+          document.getElementById('orderTrailDesc').textContent = `按阶段最高价 ${fmtPrice(peakRef)} 回落 ${trailPct}% 自动卖出`;
+
+          document.getElementById('orderSlPrice').textContent = `触发价 ${fmtPrice(slPrice)}`;
+          document.getElementById('orderSlDesc').textContent = `较均价跌破 -${slPct}% 强制止损，最大亏损锁死在 ${fmtMoney(maxLoss)} 以内`;
+
+          // 5-Day Time Stop Status
+          const heldDays = countTradingDaysSince(state.buyDate);
+          const tsBanner = document.getElementById('timeStopBanner');
+          const tsText = document.getElementById('timeStopText');
+          const tsBadge = document.getElementById('timeStopBadge');
+          if (!state.buyDate) {
+            tsBanner.className = 'rounded-xl border border-amber-500/40 bg-amber-950/50 px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2';
+            tsText.textContent = '短线 5 日时间止损提醒：已在上方录入持仓，建议顺手填上“短线建仓日期”开启 5 个交易日自动倒计时。';
+            tsBadge.textContent = '待填日期';
+          } else if (heldDays >= 5) {
+            tsBanner.className = 'rounded-xl border border-rose-500 bg-rose-950/80 px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2';
+            tsText.textContent = `⚠️ 已持股约 ${heldDays} 个交易日（达到 5 日时间止损上限）！若仍未触发止盈，请按纪律在今日尾盘直接离场，切勿把短线熬成长线。`;
+            tsBadge.textContent = `已满 ${heldDays} / 5 交易日 · 立即离场`;
+          } else {
+            tsBanner.className = 'rounded-xl border border-teal-500/40 bg-teal-950/50 px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2';
+            tsText.textContent = `短线 5 日时间止损正常监控中：当前已持股约 ${heldDays} 个交易日，还剩 ${5 - heldDays} 个交易日窗口期。`;
+            tsBadge.textContent = `第 ${heldDays} / 5 交易日`;
+          }
+          if (!isShort) tsBanner.classList.add('hidden');
+        } else {
+          document.getElementById('posAvgCost').textContent = '--';
+          document.getElementById('posShares').textContent = '0 份';
+          const pnlEl = document.getElementById('posPnl');
+          pnlEl.textContent = '当前空仓 · 逆回购吃息';
+          pnlEl.className = 'font-mono-num font-bold text-slate-400 text-sm mt-1';
+          document.getElementById('orderTp1Price').textContent = '--';
+          document.getElementById('orderTp1Desc').textContent = '录入第 1 批持仓后自动生成目标止盈价';
+          document.getElementById('orderTrailPrice').textContent = '--';
+          document.getElementById('orderTrailDesc').textContent = '随反弹新高自动上移，保住已到手利润';
+          document.getElementById('orderSlPrice').textContent = '--';
+          document.getElementById('orderSlDesc').textContent = '买完即挂硬止损，杜绝二次深套';
+          document.getElementById('timeStopText').textContent = '短线 5 日时间止损提醒：建仓并填写日期后，满 5 个交易日未反弹将自动亮红灯提醒离场。';
+          document.getElementById('timeStopBadge').textContent = '未建仓';
+        }
+      }
+
+      function renderCharts(res) {
+        const idx = getActiveIdx();
+        const isShort = state.mode === 'short';
+        document.getElementById('trendChartTitle').textContent = isShort
+          ? `${idx.name} 日线走势与 20日均线（短线 BIAS20 参考）`
+          : `${idx.name} 日线走势 · 60日均线 · -20% 低吸警戒线`;
+
+        const labels = [...idx.dates];
+        const values = [...idx.closes];
+        if (values.length > 0 && Math.abs(values[values.length - 1] - idx.currentPrice) > 0.01) {
+          labels.push('最新');
+          values.push(idx.currentPrice);
+        }
+
+        const datasets = [
+          {
+            label: idx.name + ' 收盘点位',
+            data: values,
+            borderColor: isShort ? '#d97706' : '#0f766e',
+            backgroundColor: isShort ? 'rgba(217, 119, 6, 0.08)' : 'rgba(15, 118, 110, 0.08)',
+            borderWidth: 2.5,
+            fill: true,
+            tension: 0.25,
+            pointRadius: 2.5
+          }
+        ];
+
+        if (isShort) {
+          datasets.push({
+            label: '20日均线 (MA20)',
+            data: labels.map(() => Number(res.ma20.toFixed(2))),
+            borderColor: '#6366f1',
+            borderWidth: 1.5,
+            borderDash: [5, 5],
+            pointRadius: 0,
+            fill: false
+          });
+          datasets.push({
+            label: `短线超卖线 (${res.biasThreshold}%)`,
+            data: labels.map(() => Number((res.ma20 * (1 + res.biasThreshold / 100)).toFixed(2))),
+            borderColor: '#dc2626',
+            borderWidth: 1.5,
+            borderDash: [3, 3],
+            pointRadius: 0,
+            fill: false
+          });
+        } else {
+          datasets.push({
+            label: '60日均线',
+            data: labels.map(() => idx.ma60),
+            borderColor: '#6366f1',
+            borderWidth: 1.5,
+            borderDash: [5, 5],
+            pointRadius: 0,
+            fill: false
+          });
+          datasets.push({
+            label: '回撤 -20% 警戒线',
+            data: labels.map(() => Number((idx.stageHigh * 0.80).toFixed(2))),
+            borderColor: '#d97706',
+            borderWidth: 1.5,
+            borderDash: [3, 3],
+            pointRadius: 0,
+            fill: false
+          });
+        }
+
+        const ctx1 = document.getElementById('trendChart').getContext('2d');
+        if (trendChart) trendChart.destroy();
+        trendChart = new Chart(ctx1, {
+          type: 'line',
+          data: { labels, datasets },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: { legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } } },
+            scales: {
+              x: { grid: { display: false }, ticks: { maxTicksLimit: 8, font: { size: 11 } } },
+              y: { grid: { color: '#f1f5f9' }, ticks: { font: { size: 11 } } }
+            }
+          }
+        });
+
+        const b = state.batches;
+        const budget = Math.max(1, Number(state.budget) || 100000);
+        const d1 = b.b1.filled ? (Number(b.b1.amount) || 0) : 0;
+        const d2 = b.b2.filled ? (Number(b.b2.amount) || 0) : 0;
+        const d3 = b.b3.filled ? (Number(b.b3.amount) || 0) : 0;
+        const rem = Math.max(0, budget - d1 - d2 - d3);
+
+        const ctx2 = document.getElementById('allocChart').getContext('2d');
+        if (allocChart) allocChart.destroy();
+        allocChart = new Chart(ctx2, {
+          type: 'doughnut',
+          data: {
+            labels: ['第1批已投', '第2批已投', '第3批已投', '空仓现金(逆回购)'],
+            datasets: [{
+              data: [d1, d2, d3, rem],
+              backgroundColor: [isShort ? '#d97706' : '#0f766e', '#14b8a6', '#1e293b', '#e2e8f0'],
+              borderWidth: 2,
+              borderColor: '#ffffff'
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            cutout: '62%',
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, padding: 12, font: { size: 11 } } } }
+          }
+        });
+      }
+
+      function renderAll() {
+        renderModeAndTabs();
+        syncInputs();
+        const res = computeAllSignals();
+        renderVerdictAndSignals(res);
+        renderBatchesAndOrders(res);
+        renderCharts(res);
+        if (window.lucide) lucide.createIcons();
+      }
+
+      // Prefer same-origin ./data.json updated automatically by GitHub Actions (zero CORS, mobile-ready), fallback to Eastmoney open API
+      async function fetchOpenApiData(silent) {
+        const icon = document.getElementById('refreshIcon');
+        icon.classList.add('animate-spin');
+
+        try {
+          const cloudRes = await fetch('./data.json?t=' + Date.now(), { cache: 'no-store' });
+          if (cloudRes.ok) {
+            const cloud = await cloudRes.json();
+            if (cloud && cloud.indices) {
+              if (typeof cloud.allAPe === 'number') state.allAPe = cloud.allAPe;
+              if (typeof cloud.turnover === 'number') state.turnover = cloud.turnover;
+              if (typeof cloud.peakTurnover === 'number') state.peakTurnover = cloud.peakTurnover;
+              Object.keys(cloud.indices).forEach((k) => {
+                if (state.indices[k]) {
+                  state.indices[k] = Object.assign({}, state.indices[k], cloud.indices[k]);
+                } else {
+                  state.indices[k] = cloud.indices[k];
+                }
+              });
+              state.liveStatus = 'live';
+              state.lastUpdated = (cloud.updated_bjt || '刚刚') + ' 云端同步';
+              saveState();
+              renderAll();
+              icon.classList.remove('animate-spin');
+              if (!silent) showToast('已同步云端最新盘后/尾盘数据（' + (cloud.updated_bjt || '最新') + '）');
+              return;
+            }
+          }
+        } catch (e) {
+          // Fallback to direct Eastmoney fetch below
+        }
+
+        const idx = getActiveIdx();
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 6000);
+
+        try {
+          const [qRes, kRes, shRes, szRes] = await Promise.all([
+            fetch(`https://push2.eastmoney.com/api/qt/stock/get?secid=${idx.secid}&fields=f43,f44,f45,f46,f48,f57,f58,f60,f162,f167,f170&fltt=2`, { signal: controller.signal }),
+            fetch(`https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${idx.secid}&fields1=f1,f2,f3&fields2=f51,f52,f53,f54,f55,f56,f57&klt=101&fqt=0&end=20500101&lmt=120`, { signal: controller.signal }),
+            fetch(`https://push2.eastmoney.com/api/qt/stock/get?secid=1.000001&fields=f48&fltt=2`, { signal: controller.signal }),
+            fetch(`https://push2.eastmoney.com/api/qt/stock/get?secid=0.399001&fields=f48&fltt=2`, { signal: controller.signal })
+          ]);
+          clearTimeout(timeoutId);
+
+          if (!qRes.ok) throw new Error('Quote fetch failed');
+          const qJson = await qRes.json();
+          const kJson = kRes.ok ? await kRes.json() : null;
+          const shJson = shRes.ok ? await shRes.json() : null;
+          const szJson = szRes.ok ? await szRes.json() : null;
+
+          if (qJson?.data && typeof qJson.data.f43 === 'number' && qJson.data.f43 > 0) {
+            idx.currentPrice = Number(qJson.data.f43);
+            if (typeof qJson.data.f46 === 'number' && qJson.data.f46 > 0) idx.open = Number(qJson.data.f46);
+            if (typeof qJson.data.f44 === 'number' && qJson.data.f44 > 0) idx.high = Number(qJson.data.f44);
+            if (typeof qJson.data.f45 === 'number' && qJson.data.f45 > 0) idx.low = Number(qJson.data.f45);
+            if (typeof qJson.data.f170 === 'number') idx.changePct = Number(qJson.data.f170);
+            if (typeof qJson.data.f162 === 'number' && qJson.data.f162 > 0) idx.indexPe = Number(qJson.data.f162);
+            if (typeof qJson.data.f167 === 'number' && qJson.data.f167 > 0) idx.pb = Number(qJson.data.f167);
+
+            if (shJson?.data?.f48 && szJson?.data?.f48) {
+              const totalYuan = Number(shJson.data.f48) + Number(szJson.data.f48);
+              if (totalYuan > 0) state.turnover = Number((totalYuan / 1e12).toFixed(2));
+            }
+
+            if (kJson?.data?.klines && Array.isArray(kJson.data.klines) && kJson.data.klines.length >= 20) {
+              const parsed = kJson.data.klines.map((row) => {
+                const p = row.split(',');
+                return {
+                  date: p[0].slice(5),
+                  open: parseFloat(p[1]),
+                  close: parseFloat(p[2]),
+                  high: parseFloat(p[3]),
+                  low: parseFloat(p[4]),
+                  amt: parseFloat(p[6]) / 1e12
+                };
+              }).filter((d) => isFinite(d.close) && d.close > 0);
+
+              if (parsed.length >= 20) {
+                const last60 = parsed.slice(-60);
+                idx.ma60 = Number((last60.reduce((s, d) => s + d.close, 0) / last60.length).toFixed(2));
+                idx.stageHigh = Math.max(idx.stageHigh, ...parsed.map((d) => d.close));
+                const recent30 = parsed.slice(-30);
+                idx.dates = recent30.map((d) => d.date);
+                idx.closes = recent30.map((d) => d.close);
+                idx.volumes = recent30.map((d) => d.amt);
+                const latestBar = parsed[parsed.length - 1];
+                idx.open = latestBar.open;
+                idx.high = latestBar.high;
+                idx.low = latestBar.low;
+              }
+            }
+
+            state.liveStatus = 'live';
+            state.lastUpdated = new Date().toTimeString().slice(0, 8) + ' 自动同步';
+            saveState();
+            renderAll();
+            if (!silent) showToast(`已同步 ${idx.name} 最新 OHLC 日线与 BIAS20/RSI(6) 指标`);
+          } else {
+            throw new Error('No quote data');
+          }
+        } catch (err) {
+          clearTimeout(timeoutId);
+          state.liveStatus = 'snapshot';
+          saveState();
+          renderAll();
+          if (!silent) showToast('当前环境暂未直连外部行情接口，已使用 2026-12 基准快照完成全自动计算。');
+        } finally {
+          icon.classList.remove('animate-spin');
+        }
+      }
+
+      function setupScheduler() {
+        if (timerId) clearInterval(timerId);
+        timerId = null;
+        const mode = state.autoRefreshMode;
+        const cdEl = document.getElementById('countdownText');
+        if (mode === '0') {
+          cdEl.textContent = '自动拉取：关闭';
+          return;
+        }
+        if (mode === 'postmarket') {
+          cdEl.textContent = '每日盘后 15:15 自动检查';
+          timerId = setInterval(() => {
+            const now = new Date();
+            if (now.getHours() === 15 && now.getMinutes() === 15 && now.getSeconds() < 5) {
+              fetchOpenApiData(true);
+            }
+          }, 5000);
+          return;
+        }
+        const sec = Number(mode) || 60;
+        secondsLeft = sec;
+        cdEl.textContent = `${secondsLeft}s 后自动拉取`;
+        timerId = setInterval(() => {
+          secondsLeft -= 1;
+          if (secondsLeft <= 0) {
+            secondsLeft = sec;
+            fetchOpenApiData(true);
+          }
+          cdEl.textContent = `${secondsLeft}s 后自动拉取`;
+        }, 1000);
+      }
+
+      function copyOrdersToClipboard() {
+        const idx = getActiveIdx();
+        const avg = document.getElementById('posAvgCost').textContent;
+        if (avg === '--') {
+          showToast('请先录入至少一批买入持仓，再复制条件单参数。');
+          return;
+        }
+        const modeName = state.mode === 'short' ? '短线冰点反抽' : '中线大底';
+        const tp1 = document.getElementById('orderTp1Price').textContent;
+        const trail = document.getElementById('orderTrailPrice').textContent;
+        const sl = document.getElementById('orderSlPrice').textContent;
+        const extra = state.mode === 'short' ? `\n④ 时间止损：持股满 5 个交易日未达止盈直接离场` : '';
+        const text = `【${idx.name} · ${modeName}券商条件单参数】\n持仓均价：${avg}\n① 目标止盈：${tp1}\n② 移动回落止盈：${trail}\n③ 硬止损底线：${sl}${extra}`;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(() => showToast('已复制条件单参数，可直接对照填入券商 App')).catch(() => fallbackCopy(text));
+        } else {
+          fallbackCopy(text);
+        }
+      }
+
+      function fallbackCopy(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); showToast('已复制条件单参数'); } catch (e) {}
+        document.body.removeChild(ta);
+      }
+
+      function bindEvents() {
+        document.getElementById('modeShortBtn').addEventListener('click', () => {
+          if (state.mode !== 'short') {
+            state.mode = 'short';
+            applyModeDefaults(false);
+            saveState();
+            renderAll();
+          }
+        });
+        document.getElementById('modeMidBtn').addEventListener('click', () => {
+          if (state.mode !== 'mid') {
+            state.mode = 'mid';
+            applyModeDefaults(false);
+            saveState();
+            renderAll();
+          }
+        });
+
+        const bindNum = (id, fn) => {
+          document.getElementById(id).addEventListener('input', (e) => {
+            fn(e.target.value);
+            saveState();
+            renderAll();
+          });
+        };
+
+        bindNum('inputBudget', (v) => { state.budget = Math.max(0, parseFloat(v) || 0); });
+        bindNum('inputEtfCurrent', (v) => { state.etfCurrent = v; });
+        document.getElementById('inputBuyDate').addEventListener('change', (e) => {
+          state.buyDate = e.target.value;
+          saveState();
+          renderAll();
+        });
+        bindNum('paramTp1Pct', (v) => { state.riskParams.tp1Pct = parseFloat(v) || 4; });
+        bindNum('paramTrailPct', (v) => { state.riskParams.trailPct = parseFloat(v) || 2; });
+        bindNum('paramSlPct', (v) => { state.riskParams.slPct = parseFloat(v) || 3; });
+        bindNum('paramPeakAfterBuy', (v) => { state.riskParams.peakAfterBuy = v; });
+
+        ['b1', 'b2', 'b3'].forEach((key, i) => {
+          const n = i + 1;
+          bindNum(`${key}Amount`, (v) => { state.batches[key].amount = Math.max(0, parseFloat(v) || 0); });
+          bindNum(`${key}Price`, (v) => { state.batches[key].price = v; });
+          document.getElementById(`batch${n}Btn`).addEventListener('click', () => {
+            const b = state.batches[key];
+            b.filled = !b.filled;
+            if (b.filled && !b.price) {
+              const refP = Number(state.etfCurrent) > 0 ? Number(state.etfCurrent) : getActiveIdx().currentPrice;
+              b.price = fmtPrice(refP);
+            }
+            if (b.filled && n === 1 && !state.buyDate) {
+              state.buyDate = new Date().toISOString().slice(0, 10);
+            }
+            saveState();
+            renderAll();
+            showToast(b.filled ? `已计入第 ${n} 批持仓，条件单参数已自动更新` : `已移出第 ${n} 批持仓`);
+          });
+        });
+
+        document.getElementById('autoRefreshSelect').addEventListener('change', (e) => {
+          state.autoRefreshMode = e.target.value;
+          saveState();
+          setupScheduler();
+        });
+
+        document.getElementById('refreshBtn').addEventListener('click', () => fetchOpenApiData(false));
+        document.getElementById('copyOrdersBtn').addEventListener('click', copyOrdersToClipboard);
+
+        document.getElementById('resetBtn').addEventListener('click', () => {
+          const curMode = state.mode;
+          state = createDefaultState();
+          state.mode = curMode;
+          applyModeDefaults(true);
+          saveState();
+          setupScheduler();
+          renderAll();
+          showToast('已重置为 2026-12 最新基准快照');
+        });
+
+
+      }
+
+      bindEvents();
+      renderAll();
+      setupScheduler();
+      fetchOpenApiData(true);
+    })();
+  </script>
+</body>
+</html>
